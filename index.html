@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Traffic Severity Predictor</title>
+
+<!-- Fonts -->
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&family=DM+Sans:ital,wght@0,300;0,400;0,500;1,300&display=swap" rel="stylesheet"/>
+
+<!-- Chart.js & Leaflet -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<link  rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+/* ══════════════════════════════════════════════
+   TOKENS
+══════════════════════════════════════════════ */
+:root {
+  --bg:        #07090f;
+  --surface:   #0e1117;
+  --card:      #131923;
+  --card2:     #161d2b;
+  --border:    rgba(255,255,255,0.06);
+  --border2:   rgba(255,255,255,0.10);
+  --low:       #10b981;
+  --low-dim:   rgba(16,185,129,0.12);
+  --mid:       #f59e0b;
+  --mid-dim:   rgba(245,158,11,0.12);
+  --high:      #f43f5e;
+  --high-dim:  rgba(244,63,94,0.12);
+  --accent:    #6366f1;
+  --accent2:   #818cf8;
+  --text:      #e8edf5;
+  --muted:     #4b5563;
+  --muted2:    #6b7280;
+  --r:         12px;
+}
+
+*,*::before,*::after { box-sizing:border-box; margin:0; padding:0; }
+
+body {
+  font-family: 'DM Sans', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+
+/* ── GRID NOISE BACKGROUND ── */
+body::before {
+  content: '';
+  position: fixed; inset: 0; z-index: 0;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 20% 10%, rgba(99,102,241,0.06) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 40% at 80% 80%, rgba(244,63,94,0.05) 0%, transparent 60%);
+  pointer-events: none;
+}
+
+/* ── HEADER ──────────────────────────── */
+header {
+  position: sticky; top: 0; z-index: 200;
+  display: flex; align-items: center; gap: 16px;
+  padding: 16px 32px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(7,9,15,0.85);
+  backdrop-filter: blur(20px);
+}
+
+.logo {
+  display: flex; align-items: center; gap: 10px;
+}
+.logo-box {
+  width: 36px; height: 36px;
+  background: linear-gradient(135deg, var(--accent), #ec4899);
+  border-radius: 9px;
+  display: grid; place-items: center;
+  font-size: 17px;
+  box-shadow: 0 0 16px rgba(99,102,241,0.4);
+}
+.logo-text {
+  font-family: 'Syne', sans-serif;
+  font-weight: 800;
+  font-size: 1rem;
+  letter-spacing: -0.5px;
+}
+.logo-text span { color: var(--accent2); }
+
+.header-pills {
+  margin-left: auto;
+  display: flex; gap: 8px;
+}
+.hpill {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.7rem;
+  padding: 5px 10px;
+  border-radius: 20px;
+  border: 1px solid var(--border2);
+  color: var(--muted2);
+  background: rgba(255,255,255,0.03);
+}
+.hpill.live { border-color: rgba(16,185,129,0.4); color: var(--low); }
+.hpill.live::before {
+  content: '●';
+  margin-right: 5px;
+  animation: pulse 1.8s ease-in-out infinite;
+}
+@keyframes pulse {
+  0%,100% { opacity: 1; }
+  50%      { opacity: 0.3; }
+}
+
+/* ── LAYOUT ──────────────────────────── */
+.page {
+  position: relative; z-index: 1;
+  display: grid;
+  grid-template-columns: 400px 1fr;
+  grid-template-rows: auto auto;
+  gap: 18px;
+  padding: 24px 32px;
+  max-width: 1380px;
+  margin: 0 auto;
+}
+
+/* ── CARDS ───────────────────────────── */
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 22px 24px;
+  position: relative;
+  overflow: hidden;
+}
+.card::before {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent);
+}
+.card-label {
+  font-family: 'Syne', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  color: var(--muted2);
+  margin-bottom: 18px;
+  display: flex; align-items: center; gap: 7px;
+}
+
+/* ── FORM ────────────────────────────── */
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+
+.field label {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted2);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.field select,
+.field input[type="number"] {
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 10px 13px;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.88rem;
+  outline: none;
+  transition: border-color .15s, box-shadow .15s;
+  width: 100%;
+  -moz-appearance: textfield;
+}
+.field input::-webkit-inner-spin-button { -webkit-appearance: none; }
+.field select:focus,
+.field input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(99,102,241,0.12);
+}
+.field select option { background: #1a2030; }
+.field .err { font-size: 0.7rem; color: var(--high); display: none; }
+.field.invalid input,
+.field.invalid select { border-color: var(--high); }
+.field.invalid .err  { display: block; }
+
+/* Upload */
+.upload-area {
+  border: 1.5px dashed var(--border2);
+  border-radius: 10px;
+  padding: 18px;
+  text-align: center;
+  cursor: pointer;
+  position: relative;
+  transition: border-color .2s, background .2s;
+  margin-top: 4px;
+}
+.upload-area:hover {
+  border-color: var(--accent);
+  background: rgba(99,102,241,0.04);
+}
+.upload-area input[type="file"] {
+  position: absolute; inset: 0; opacity: 0;
+  cursor: pointer; width: 100%; height: 100%;
+}
+.up-icon { font-size: 1.6rem; }
+.up-text { font-size: 0.78rem; color: var(--muted2); margin-top: 5px; }
+.up-name { font-size: 0.78rem; color: var(--accent2); margin-top: 4px; min-height: 18px; }
+
+/* Button */
+.btn-predict {
+  width: 100%;
+  margin-top: 18px;
+  padding: 13px;
+  background: linear-gradient(135deg, var(--accent), #8b5cf6);
+  color: #fff;
+  border: none;
+  border-radius: 10px;
+  font-family: 'Syne', sans-serif;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  transition: opacity .2s, transform .1s;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+}
+.btn-predict:hover:not(:disabled) { opacity: 0.88; }
+.btn-predict:active:not(:disabled) { transform: scale(0.98); }
+.btn-predict:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-predict .spinner {
+  width: 15px; height: 15px;
+  border: 2px solid rgba(255,255,255,0.25);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+  display: none;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Error box */
+.err-box {
+  display: none;
+  margin-top: 14px;
+  padding: 11px 14px;
+  background: rgba(244,63,94,0.08);
+  border: 1px solid rgba(244,63,94,0.25);
+  border-radius: 8px;
+  font-size: 0.8rem;
+  color: #fda4af;
+}
+
+/* ── RESULT PANEL ────────────────────── */
+.result-panel {
+  display: none;
+  margin-top: 16px;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border-left: 3px solid var(--accent);
+  background: rgba(99,102,241,0.06);
+}
+.result-panel.low    { border-color: var(--low);  background: var(--low-dim); }
+.result-panel.medium { border-color: var(--mid);  background: var(--mid-dim); }
+.result-panel.high   { border-color: var(--high); background: var(--high-dim); }
+
+.res-row { display: flex; align-items: baseline; gap: 10px; }
+.res-sev {
+  font-family: 'Syne', sans-serif;
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1;
+}
+.res-sev.low    { color: var(--low); }
+.res-sev.medium { color: var(--mid); }
+.res-sev.high   { color: var(--high); }
+
+.res-conf {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.8rem;
+  color: var(--muted2);
+}
+.res-meta {
+  font-size: 0.75rem;
+  color: var(--muted2);
+  margin-top: 5px;
+}
+
+/* ── CHART CARD ──────────────────────── */
+.chart-card {
+  grid-column: 2; grid-row: 1;
+  display: flex; flex-direction: column;
+}
+.chart-wrap { flex: 1; position: relative; min-height: 220px; }
+
+/* Probability pills */
+.prob-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+  margin-top: 16px;
+}
+.prob-pill {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 12px;
+  text-align: center;
+  transition: border-color .2s;
+}
+.prob-pill.active-low    { border-color: var(--low);  background: var(--low-dim); }
+.prob-pill.active-medium { border-color: var(--mid);  background: var(--mid-dim); }
+.prob-pill.active-high   { border-color: var(--high); background: var(--high-dim); }
+.pill-pct {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 1.1rem;
+  font-weight: 500;
+}
+.pill-pct.low    { color: var(--low); }
+.pill-pct.mid    { color: var(--mid); }
+.pill-pct.hig    { color: var(--high); }
+.pill-name {
+  font-size: 0.7rem;
+  color: var(--muted2);
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  margin-top: 3px;
+}
+
+/* Model tag */
+.model-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  color: var(--muted);
+  margin-top: 12px;
+  text-align: right;
+}
+
+/* ── MAP CARD ────────────────────────── */
+.map-card { grid-column: 1 / -1; }
+#map {
+  height: 300px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border2);
+}
+/* Leaflet z-index fix */
+.leaflet-pane, .leaflet-top, .leaflet-bottom { z-index: 10 !important; }
+.map-note {
+  font-size: 0.73rem;
+  color: var(--muted2);
+  margin-top: 9px;
+}
+
+/* ── HISTORY TABLE ───────────────────── */
+.history-card {
+  grid-column: 1 / -1;
+  display: none;  /* shown after first prediction */
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+th {
+  font-family: 'Syne', sans-serif;
+  font-size: 0.68rem;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--muted2);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-family: 'JetBrains Mono', monospace;
+}
+tr:last-child td { border-bottom: none; }
+tr:hover td { background: rgba(255,255,255,0.02); }
+.sev-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 20px;
+  font-size: 0.72rem;
+  font-family: 'Syne', sans-serif;
+  font-weight: 700;
+}
+.sev-badge.Low    { background: var(--low-dim);  color: var(--low);  border: 1px solid rgba(16,185,129,0.3); }
+.sev-badge.Medium { background: var(--mid-dim);  color: var(--mid);  border: 1px solid rgba(245,158,11,0.3); }
+.sev-badge.High   { background: var(--high-dim); color: var(--high); border: 1px solid rgba(244,63,94,0.3);  }
+
+/* ── RESPONSIVE ──────────────────────── */
+@media (max-width: 900px) {
+  .page { grid-template-columns: 1fr; padding: 14px 16px; }
+  .chart-card, .map-card, .history-card { grid-column: 1; }
+}
+</style>
+</head>
+<body>
+
+<!-- ── HEADER ─────────────────────────────── -->
+<header>
+  <div class="logo">
+    <div class="logo-box">🚦</div>
+    <div class="logo-text">Traffic<span>Severity</span></div>
+  </div>
+  <div class="header-pills">
+    <div class="hpill" id="serverPill">Checking server…</div>
+    <div class="hpill">RF + CNN</div>
+    <div class="hpill">B.Tech Project</div>
+  </div>
+</header>
+
+<!-- ── PAGE GRID ──────────────────────────── -->
+<div class="page">
+
+  <!-- ╔═ FORM CARD ═╗ -->
+  <div class="card" style="grid-row: span 2;">
+    <div class="card-label">📝 Accident Parameters</div>
+
+    <div class="grid2">
+      <div class="field">
+        <label>Vehicle</label>
+        <select id="vehicle">
+          <option value="Car">🚗 Car</option>
+          <option value="Bike">🏍 Bike</option>
+          <option value="Truck">🚛 Truck</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Weather</label>
+        <select id="weather">
+          <option value="Clear">☀️ Clear</option>
+          <option value="Rainy">🌧 Rainy</option>
+          <option value="Foggy">🌫 Foggy</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="grid2" style="margin-top:12px;">
+      <div class="field">
+        <label>Time of Day</label>
+        <select id="time">
+          <option value="Day">🌤 Day</option>
+          <option value="Night">🌙 Night</option>
+        </select>
+      </div>
+      <div class="field" id="fSpeed">
+        <label>Speed (km/h)</label>
+        <input type="number" id="speed" placeholder="e.g. 80" min="0" max="300"/>
+        <span class="err">Enter 0 – 300</span>
+      </div>
+    </div>
+
+    <div style="margin-top:12px;">
+      <div class="field" id="fTemp">
+        <label>Temperature (°C)</label>
+        <input type="number" id="temp" placeholder="e.g. 30" min="-50" max="60"/>
+        <span class="err">Enter -50 – 60</span>
+      </div>
+    </div>
+
+    <!-- Image upload -->
+    <div style="margin-top:16px;">
+      <div class="field">
+        <label>Accident Scene Image <span style="font-size:0.65rem; text-transform:none; letter-spacing:0">(optional — improves CNN branch)</span></label>
+        <div class="upload-area" id="uploadArea">
+          <div class="up-icon">📷</div>
+          <div class="up-text">Click or drag to upload</div>
+          <div class="up-name" id="upName"></div>
+          <input type="file" id="image" accept="image/png,image/jpeg,image/jpg,image/webp"
+                 onchange="onFileChange(this)"/>
+        </div>
+      </div>
+    </div>
+
+    <button class="btn-predict" id="predictBtn" onclick="runPredict()">
+      <span id="btnLabel">Analyse Severity</span>
+      <div class="spinner" id="spinner"></div>
+    </button>
+
+    <div class="err-box" id="errBox"></div>
+
+    <!-- Result badge -->
+    <div class="result-panel" id="resultPanel">
+      <div class="res-row">
+        <div class="res-sev" id="resSev">—</div>
+        <div class="res-conf" id="resConf"></div>
+      </div>
+      <div class="res-meta" id="resMeta"></div>
+    </div>
+  </div>
+
+  <!-- ╔═ CHART CARD ═╗ -->
+  <div class="card chart-card">
+    <div class="card-label">📊 Severity Probability</div>
+    <div class="chart-wrap">
+      <canvas id="probChart"></canvas>
+    </div>
+    <div class="prob-row">
+      <div class="prob-pill" id="pillLow">
+        <div class="pill-pct low" id="pctLow">—</div>
+        <div class="pill-name">Low</div>
+      </div>
+      <div class="prob-pill" id="pillMed">
+        <div class="pill-pct mid" id="pctMed">—</div>
+        <div class="pill-name">Medium</div>
+      </div>
+      <div class="prob-pill" id="pillHig">
+        <div class="pill-pct hig" id="pctHig">—</div>
+        <div class="pill-name">High</div>
+      </div>
+    </div>
+    <div class="model-tag" id="modelTag">Model: —</div>
+  </div>
+
+  <!-- ╔═ MAP CARD ═╗ -->
+  <div class="card map-card">
+    <div class="card-label">📍 Incident Location</div>
+    <div id="map"></div>
+    <div class="map-note">
+      GPS auto-locates your position. Click anywhere on the map to pin the accident location manually.
+    </div>
+  </div>
+
+  <!-- ╔═ HISTORY ═╗ -->
+  <div class="card history-card" id="historyCard">
+    <div class="card-label">🕑 Prediction History</div>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th><th>Time</th><th>Vehicle</th><th>Weather</th>
+          <th>Speed</th><th>Temp</th><th>Severity</th><th>Confidence</th>
+        </tr>
+      </thead>
+      <tbody id="histBody"></tbody>
+    </table>
+  </div>
+
+</div><!-- .page -->
+
+
+<!-- ═══════════════════════════════════════════ SCRIPTS ══ -->
+<script>
+const API = 'http://127.0.0.1:5000';   // Change if backend runs on different host
+
+// ── Server health check ──────────────────────────────────
+async function checkServer() {
+  try {
+    const r = await fetch(`${API}/health`, { signal: AbortSignal.timeout(3000) });
+    const d = await r.json();
+    const pill = document.getElementById('serverPill');
+    if (d.status === 'ok') {
+      pill.textContent = 'Server Online';
+      pill.classList.add('live');
+    } else {
+      pill.textContent = 'Server Error';
+    }
+  } catch {
+    const pill = document.getElementById('serverPill');
+    pill.textContent = 'Server Offline';
+    pill.style.borderColor = 'rgba(244,63,94,0.4)';
+    pill.style.color = 'var(--high)';
+  }
+}
+checkServer();
+setInterval(checkServer, 15000);
+
+// ── Chart setup ───────────────────────────────────────────
+const chartCtx = document.getElementById('probChart').getContext('2d');
+const probChart = new Chart(chartCtx, {
+  type: 'bar',
+  data: {
+    labels: ['Low', 'Medium', 'High'],
+    datasets: [{
+      data: [0, 0, 0],
+      backgroundColor: ['rgba(16,185,129,0.6)','rgba(245,158,11,0.6)','rgba(244,63,94,0.6)'],
+      borderColor:     ['#10b981','#f59e0b','#f43f5e'],
+      borderWidth: 2,
+      borderRadius: 7,
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    animation: { duration: 600, easing: 'easeOutQuart' },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: { label: c => ` ${(c.raw * 100).toFixed(1)}%` }
+      }
+    },
+    scales: {
+      y: {
+        min: 0, max: 1,
+        ticks: { color:'#4b5563', callback: v=>`${(v*100).toFixed(0)}%` },
+        grid: { color: 'rgba(255,255,255,0.04)' }
+      },
+      x: {
+        ticks: { color: '#6b7280' },
+        grid: { display: false }
+      }
+    }
+  }
+});
+
+// ── File change ───────────────────────────────────────────
+function onFileChange(input) {
+  document.getElementById('upName').textContent =
+    input.files[0] ? `✅ ${input.files[0].name}` : '';
+}
+
+// ── Validation ────────────────────────────────────────────
+function validate() {
+  let ok = true;
+  const spEl = document.getElementById('speed');
+  const sp   = parseFloat(spEl.value);
+  const fSp  = document.getElementById('fSpeed');
+  if (isNaN(sp) || sp < 0 || sp > 300) { fSp.classList.add('invalid'); ok = false; }
+  else { fSp.classList.remove('invalid'); }
+
+  const tpEl = document.getElementById('temp');
+  const tp   = parseFloat(tpEl.value);
+  const fTp  = document.getElementById('fTemp');
+  if (isNaN(tp) || tp < -50 || tp > 60) { fTp.classList.add('invalid'); ok = false; }
+  else { fTp.classList.remove('invalid'); }
+
+  return ok;
+}
+
+// ── Loading toggle ────────────────────────────────────────
+function setLoading(on) {
+  const btn  = document.getElementById('predictBtn');
+  const lbl  = document.getElementById('btnLabel');
+  const spin = document.getElementById('spinner');
+  btn.disabled       = on;
+  lbl.style.display  = on ? 'none' : 'inline';
+  spin.style.display = on ? 'block' : 'none';
+}
+
+// ── History ───────────────────────────────────────────────
+let histCount = 0;
+function addHistory(row) {
+  histCount++;
+  const card = document.getElementById('historyCard');
+  card.style.display = 'block';
+  const tbody = document.getElementById('histBody');
+  const tr = document.createElement('tr');
+  const now = new Date().toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit'});
+  tr.innerHTML = `
+    <td>${histCount}</td>
+    <td>${now}</td>
+    <td>${row.vehicle}</td>
+    <td>${row.weather}</td>
+    <td>${row.speed} km/h</td>
+    <td>${row.temp}°C</td>
+    <td><span class="sev-badge ${row.severity}">${row.severity}</span></td>
+    <td>${row.confidence}%</td>
+  `;
+  tbody.insertBefore(tr, tbody.firstChild);  // newest first
+}
+
+// ── Main predict ──────────────────────────────────────────
+async function runPredict() {
+  document.getElementById('errBox').style.display    = 'none';
+  document.getElementById('resultPanel').style.display = 'none';
+
+  if (!validate()) return;
+  setLoading(true);
+
+  try {
+    const fd = new FormData();
+    fd.append('vehicle', document.getElementById('vehicle').value);
+    fd.append('weather', document.getElementById('weather').value);
+    fd.append('time',    document.getElementById('time').value);
+    fd.append('speed',   document.getElementById('speed').value);
+    fd.append('temp',    document.getElementById('temp').value);
+
+    const imgFile = document.getElementById('image').files[0];
+    if (imgFile) fd.append('image', imgFile);
+
+    const res = await fetch(`${API}/predict`, { method: 'POST', body: fd });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `Server returned ${res.status}`);
+    }
+
+    const data = await res.json();
+
+    // ── Update chart ──────────────────────────────────────
+    probChart.data.datasets[0].data = [data.low, data.medium, data.high];
+    probChart.update();
+
+    // ── Update pills ──────────────────────────────────────
+    document.getElementById('pctLow').textContent = `${(data.low    * 100).toFixed(1)}%`;
+    document.getElementById('pctMed').textContent = `${(data.medium * 100).toFixed(1)}%`;
+    document.getElementById('pctHig').textContent = `${(data.high   * 100).toFixed(1)}%`;
+
+    // Active pill highlight
+    ['pillLow','pillMed','pillHig'].forEach(id =>
+      document.getElementById(id).className = 'prob-pill');
+    const pillMap = { Low:'pillLow', Medium:'pillMed', High:'pillHig' };
+    if (pillMap[data.severity]) {
+      document.getElementById(pillMap[data.severity]).classList.add(
+        `active-${data.severity.toLowerCase()}`);
+    }
+
+    // ── Model tag ─────────────────────────────────────────
+    document.getElementById('modelTag').textContent = `Model: ${data.model_used}`;
+
+    // ── Result panel ──────────────────────────────────────
+    const sev   = data.severity.toLowerCase();
+    const panel = document.getElementById('resultPanel');
+    panel.className   = `result-panel ${sev}`;
+    panel.style.display = 'block';
+
+    const sevEl = document.getElementById('resSev');
+    sevEl.className   = `res-sev ${sev}`;
+    sevEl.textContent = `🚦 ${data.severity} Severity`;
+
+    document.getElementById('resConf').textContent = `${data.confidence}% confident`;
+    document.getElementById('resMeta').textContent =
+      `Model: ${data.model_used}  •  Speed: ${document.getElementById('speed').value} km/h  •  ${document.getElementById('weather').value}`;
+
+    // ── History ───────────────────────────────────────────
+    addHistory({
+      vehicle:    document.getElementById('vehicle').value,
+      weather:    document.getElementById('weather').value,
+      speed:      document.getElementById('speed').value,
+      temp:       document.getElementById('temp').value,
+      severity:   data.severity,
+      confidence: data.confidence
+    });
+
+  } catch (e) {
+    const box = document.getElementById('errBox');
+    box.textContent = `❌ ${e.message}`;
+    box.style.display = 'block';
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ── Map ───────────────────────────────────────────────────
+const map = L.map('map').setView([17.3850, 78.4867], 11);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© OpenStreetMap'
+}).addTo(map);
+
+// Custom red dot marker
+const dotIcon = L.divIcon({
+  className: '',
+  html: `<div style="
+    width:14px;height:14px;
+    background:var(--high);
+    border:2px solid #fff;
+    border-radius:50%;
+    box-shadow:0 0 10px rgba(244,63,94,0.7)">
+  </div>`,
+  iconSize: [14, 14], iconAnchor: [7, 7]
+});
+
+let marker = L.marker([17.3850, 78.4867], { icon: dotIcon })
+  .addTo(map)
+  .bindPopup('📍 Accident Location');
+
+// GPS
+if (navigator.geolocation) {
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      map.setView([pos.coords.latitude, pos.coords.longitude], 13);
+      marker.setLatLng([pos.coords.latitude, pos.coords.longitude])
+            .bindPopup('📍 Your Location').openPopup();
+    },
+    err => console.warn('Geolocation:', err.message)
+  );
+}
+
+// Click to repin
+map.on('click', e => {
+  marker.setLatLng(e.latlng)
+        .bindPopup(`📍 ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`)
+        .openPopup();
+});
+</script>
+
+</body>
+</html>

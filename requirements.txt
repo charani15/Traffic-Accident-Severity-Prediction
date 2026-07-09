@@ -1,0 +1,20 @@
+# traffic-proj/requirements.txt
+# Install with:  pip install -r requirements.txt
+
+# ── Core ML ────────────────────────────────────────────────
+scikit-learn>=1.3.0
+pandas>=2.0.0
+numpy>=1.24.0
+joblib>=1.3.0
+
+# ── Deep Learning (CNN branch — optional but recommended) ──
+tensorflow>=2.13.0   # or tensorflow-cpu if no GPU
+Pillow>=10.0.0       # image loading
+
+# ── Backend API ────────────────────────────────────────────
+Flask>=3.0.0
+flask-cors>=4.0.0
+
+# ── Utility ────────────────────────────────────────────────
+matplotlib>=3.7.0    # optional: for training plots
+seaborn>=0.12.0      # optional: for confusion matrix heatmap
